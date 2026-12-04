@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <StartupObject>Galaxy.Debugger.Demo.Program</StartupObject>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>galaxy-debugger-demo</AssemblyName>
+    <RootNamespace>Galaxy.Debugger.Demo</RootNamespace>
+    <Platforms>AnyCPU;x64</Platforms>
+    <Description>Galaxy.Debugger 控制台测试宿主：在示例 WinForms 窗体上执行 LLM Agent 编写的 JS 测试脚本。</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Import Include="System.Data" />
+    <Import Include="System.Drawing" />
+    <Import Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GalaxyDebugger\GalaxyDebugger.vbproj" />
+  </ItemGroup>
+
+</Project>

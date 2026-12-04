@@ -322,10 +322,10 @@ SingleS:    For Each name As String In GetY()
         Select Case ComboBox1.SelectedItem.ToString
             Case "Scatter"
                 Dim groups = getSerials(x, getVector).ToArray
-                Return ScatterPlot.Plot(groups, size:=size).AsGDIImage
+                Return New ScatterPlot().Plot(groups, size:=size).AsGDIImage
             Case "Line"
                 Dim groups = getSerials(x, getVector).ToArray
-                Return ScatterPlot.Plot(groups, size:=size).AsGDIImage
+                Return New ScatterPlot().Plot(groups, size:=size).AsGDIImage
             Case "BarPlot"
                 Dim catNames As String() = x _
                     .AsObjectEnumerator() _
@@ -335,7 +335,7 @@ SingleS:    For Each name As String In GetY()
 
                 padding = "padding:200px 600px 200px 200px;"
 
-                Return BarPlot.Plot(getCategorySerials(catNames, getVector), size:=size).AsGDIImage
+                Return New BarPlot().Plot(getCategorySerials(catNames, getVector), size:=size).AsGDIImage
             Case "BoxPlot", "ViolinPlot"
                 Throw New NotImplementedException
             Case "Histogram"
@@ -344,7 +344,7 @@ SingleS:    For Each name As String In GetY()
                     .Select(Function(xi) CDbl(xi)) _
                     .ToArray
 
-                Return HistogramPlot.Plot(xvec, CSng((xvec.Max - xvec.Min) / 64), size:=size).AsGDIImage
+                Return New HistogramPlot().Plot(xvec, CSng((xvec.Max - xvec.Min) / 64), size:=size).AsGDIImage
             Case Else
                 Throw New NotImplementedException
         End Select
