@@ -335,7 +335,7 @@ SingleS:    For Each name As String In GetY()
 
                 padding = "padding:200px 600px 200px 200px;"
 
-                Return New BarPlot().Plot(getCategorySerials(catNames, getVector), size:=size).AsGDIImage
+                Return New BarPlot() With {.Serials = getCategorySerials(catNames, getVector)}.Plot(size).AsGDIImage
             Case "BoxPlot", "ViolinPlot"
                 Throw New NotImplementedException
             Case "Histogram"
@@ -344,7 +344,7 @@ SingleS:    For Each name As String In GetY()
                     .Select(Function(xi) CDbl(xi)) _
                     .ToArray
 
-                Return New HistogramPlot().Plot(xvec, CSng((xvec.Max - xvec.Min) / 64), size:=size).AsGDIImage
+                Return New HistogramPlot() With {.Data = xvec, .Bins = 64}.Plot(size).AsGDIImage
             Case Else
                 Throw New NotImplementedException
         End Select
