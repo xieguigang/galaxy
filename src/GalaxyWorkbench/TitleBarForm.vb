@@ -26,12 +26,22 @@ Public Class TitleBarForm
 #Region "Win32 constants and interop"
 
     Private Const WM_GETMINMAXINFO As Integer = &H24
+    Private Const WM_NCCALCSIZE As Integer = &H83
     Private Const WM_NCHITTEST As Integer = &H84
     Private Const WM_NCLBUTTONDBLCLK As Integer = &HA3
     Private Const WM_NCLBUTTONDOWN As Integer = &HA1
     Private Const WM_SYSCOMMAND As Integer = &H112
 
+    Private Const HTCLIENT As Integer = 1
     Private Const HTCAPTION As Integer = 2
+    Private Const HTLEFT As Integer = 10
+    Private Const HTRIGHT As Integer = 11
+    Private Const HTTOP As Integer = 12
+    Private Const HTTOPLEFT As Integer = 13
+    Private Const HTTOPRIGHT As Integer = 14
+    Private Const HTBOTTOM As Integer = 15
+    Private Const HTBOTTOMLEFT As Integer = 16
+    Private Const HTBOTTOMRIGHT As Integer = 17
 
     Private Const WS_THICKFRAME As Integer = &H40000
     Private Const WS_SYSMENU As Integer = &H80000
@@ -65,8 +75,20 @@ Public Class TitleBarForm
         Public ptMaxTrackSize As Win32Point
     End Structure
 
+    <StructLayout(LayoutKind.Sequential)>
+    Private Structure Margins
+        Public LeftWidth As Integer
+        Public RightWidth As Integer
+        Public TopHeight As Integer
+        Public BottomHeight As Integer
+    End Structure
+
     <DllImport("user32.dll", SetLastError:=True)>
     Private Shared Function PostMessage(hWnd As IntPtr, msg As UInteger, wParam As IntPtr, lParam As IntPtr) As Boolean
+    End Function
+
+    <DllImport("dwmapi.dll")>
+    Private Shared Function DwmExtendFrameIntoClientArea(hWnd As IntPtr, ByRef margins As Margins) As Integer
     End Function
 
 #End Region
@@ -123,9 +145,11 @@ Public Class TitleBarForm
         _closePressedColor = Color.FromArgb(196, 12, 28)
         _captionForegroundColor = Color.FromArgb(60, 60, 60)
 
-        ' 不绘制原生标题栏，由本类自绘；原生缩放边框、DWM 阴影与最小化/还原动画
-        ' 则通过 CreateParams 中的 WS_THICKFRAME / WS_SYSMENU 保留
-        FormBorderStyle = FormBorderStyle.None
+        ' 保留标准窗框样式（WS_CAPTION / WS_THICKFRAME / WS_SYSMENU）：
+        ' WS_CAPTION 是 DWM 执行最小化/还原动画的必要条件。
+        ' 原生标题栏由 WM_NCCALCSIZE + DwmExtendFrameIntoClientArea 隐藏，
+        ' 标题栏改由本类自绘，系统阴影与缩放边框仍然存在。
+        FormBorderStyle = FormBorderStyle.Sizable
         DoubleBuffered = True
         SetStyle(ControlStyles.AllPaintingInWmPaint Or ControlStyles.UserPaint Or ControlStyles.ResizeRedraw, True)
 
@@ -455,6 +479,14 @@ Public Class TitleBarForm
 
     Protected Overrides Sub OnHandleCreated(e As EventArgs)
         MyBase.OnHandleCreated(e)
+
+        ' 把 DWM 窗框延伸 1px 进入客户区：原生标题栏不再绘制，
+        ' 但系统阴影、圆角与最小化/还原动画继续由系统提供
+        Dim frame As New Margins With {
+            .LeftWidth = 1, .RightWidth = 1, .TopHeight = 1, .BottomHeight = 1
+        }
+        Call DwmExtendFrameIntoClientArea(Handle, frame)
+
         Call UpdateTitleBarLayout()
         Call InvalidateTitleBar()
     End Sub
@@ -552,9 +584,6 @@ Public Class TitleBarForm
     Protected Overrides ReadOnly Property CreateParams As CreateParams
         Get
             Dim cp As CreateParams = MyBase.CreateParams
-            ' 只加窗框与系统菜单样式，不设 WS_CAPTION / WS_BORDER：
-            ' DWM 因此绘制原生软阴影与边框，且不绘制原生标题栏和按钮；
-            ' 八向缩放与最小化/还原动画也随原生窗框一并恢复。
             cp.Style = cp.Style Or WS_THICKFRAME
 
             If ControlBox Then
@@ -570,15 +599,16 @@ Public Class TitleBarForm
 
     Protected Overrides Sub WndProc(ByRef m As Message)
         Select Case m.Msg
-            Case WM_NCHITTEST
-                Dim local As Point = PointToClient(GetMessageScreenPoint(m.LParam))
-
-                ' 仅把自绘标题栏标记为可拖动 caption；
-                ' 原生边框的八向缩放命中测试交回系统默认处理
-                If local.Y >= 0 AndAlso local.Y < TitleBarHeight AndAlso Not IsOverTitleControl(local) Then
-                    m.Result = New IntPtr(HTCAPTION)
+            Case WM_NCCALCSIZE
+                If m.WParam <> IntPtr.Zero Then
+                    ' 客户区覆盖整个窗口（含原标题栏区域），原生标题栏不再显示
+                    m.Result = IntPtr.Zero
                     Return
                 End If
+
+            Case WM_NCHITTEST
+                m.Result = New IntPtr(HitTest(GetMessageScreenPoint(m.LParam)))
+                Return
 
             Case WM_NCLBUTTONDOWN
                 If m.WParam.ToInt32() = HTCAPTION AndAlso _iconHitRect.Contains(PointToClient(GetMessageScreenPoint(m.LParam))) Then
@@ -612,6 +642,30 @@ Public Class TitleBarForm
 
         MyBase.WndProc(m)
     End Sub
+
+    Private Function HitTest(screenPoint As Point) As Integer
+        Dim local As Point = PointToClient(screenPoint)
+        Dim b As Integer = Math.Max(LogicalToDeviceUnits(8), ResizeBorderThickness)
+        Dim w As Integer = ClientSize.Width
+        Dim h As Integer = ClientSize.Height
+
+        If WindowState <> FormWindowState.Maximized Then
+            If local.X < b AndAlso local.Y < b Then Return HTTOPLEFT
+            If local.X >= w - b AndAlso local.Y < b Then Return HTTOPRIGHT
+            If local.X < b AndAlso local.Y >= h - b Then Return HTBOTTOMLEFT
+            If local.X >= w - b AndAlso local.Y >= h - b Then Return HTBOTTOMRIGHT
+            If local.Y < b Then Return HTTOP
+            If local.Y >= h - b Then Return HTBOTTOM
+            If local.X < b Then Return HTLEFT
+            If local.X >= w - b Then Return HTRIGHT
+        End If
+
+        If local.Y >= 0 AndAlso local.Y < TitleBarHeight AndAlso Not IsOverTitleControl(local) Then
+            Return HTCAPTION
+        End If
+
+        Return HTCLIENT
+    End Function
 
     Private Function IsOverTitleControl(local As Point) As Boolean
         If _titleMenu.Visible AndAlso _titleMenu.Bounds.Contains(local) Then Return True
