@@ -31,16 +31,12 @@ Public Class TitleBarForm
     Private Const WM_NCLBUTTONDOWN As Integer = &HA1
     Private Const WM_SYSCOMMAND As Integer = &H112
 
-    Private Const HTCLIENT As Integer = 1
     Private Const HTCAPTION As Integer = 2
-    Private Const HTLEFT As Integer = 10
-    Private Const HTRIGHT As Integer = 11
-    Private Const HTTOP As Integer = 12
-    Private Const HTTOPLEFT As Integer = 13
-    Private Const HTTOPRIGHT As Integer = 14
-    Private Const HTBOTTOM As Integer = 15
-    Private Const HTBOTTOMLEFT As Integer = 16
-    Private Const HTBOTTOMRIGHT As Integer = 17
+
+    Private Const WS_THICKFRAME As Integer = &H40000
+    Private Const WS_SYSMENU As Integer = &H80000
+    Private Const WS_MINIMIZEBOX As Integer = &H20000
+    Private Const WS_MAXIMIZEBOX As Integer = &H10000
 
     Private Const SC_SIZE As Integer = &HF000
     Private Const SC_MOVE As Integer = &HF010
@@ -48,8 +44,6 @@ Public Class TitleBarForm
     Private Const SC_MAXIMIZE As Integer = &HF030
     Private Const SC_CLOSE As Integer = &HF060
     Private Const SC_RESTORE As Integer = &HF120
-
-    Private Const CS_DROPSHADOW As Integer = &H20000
 
     <StructLayout(LayoutKind.Sequential)>
     Private Structure Win32Point
@@ -129,6 +123,8 @@ Public Class TitleBarForm
         _closePressedColor = Color.FromArgb(196, 12, 28)
         _captionForegroundColor = Color.FromArgb(60, 60, 60)
 
+        ' 不绘制原生标题栏，由本类自绘；原生缩放边框、DWM 阴影与最小化/还原动画
+        ' 则通过 CreateParams 中的 WS_THICKFRAME / WS_SYSMENU 保留
         FormBorderStyle = FormBorderStyle.None
         DoubleBuffered = True
         SetStyle(ControlStyles.AllPaintingInWmPaint Or ControlStyles.UserPaint Or ControlStyles.ResizeRedraw, True)
@@ -374,6 +370,14 @@ Public Class TitleBarForm
         If IsHandleCreated AndAlso Not IsDisposed AndAlso ClientSize.Width > 0 Then
             Call Invalidate(New Rectangle(0, 0, ClientSize.Width, Math.Min(TitleBarHeight, ClientSize.Height)), False)
         End If
+
+        ' 子控件拥有独立 HWND，必须单独刷新才能与标题栏激活/失焦配色保持同步
+        If btnMinimize IsNot Nothing Then
+            btnMinimize.Invalidate()
+            btnMaximize.Invalidate()
+            btnClose.Invalidate()
+            _titleMenu.Invalidate()
+        End If
     End Sub
 
     Private Sub UpdateTitleBarLayout()
@@ -548,7 +552,18 @@ Public Class TitleBarForm
     Protected Overrides ReadOnly Property CreateParams As CreateParams
         Get
             Dim cp As CreateParams = MyBase.CreateParams
-            cp.ClassStyle = cp.ClassStyle Or CS_DROPSHADOW
+            ' 只加窗框与系统菜单样式，不设 WS_CAPTION / WS_BORDER：
+            ' DWM 因此绘制原生软阴影与边框，且不绘制原生标题栏和按钮；
+            ' 八向缩放与最小化/还原动画也随原生窗框一并恢复。
+            cp.Style = cp.Style Or WS_THICKFRAME
+
+            If ControlBox Then
+                cp.Style = cp.Style Or WS_SYSMENU
+
+                If MinimizeBox Then cp.Style = cp.Style Or WS_MINIMIZEBOX
+                If MaximizeBox Then cp.Style = cp.Style Or WS_MAXIMIZEBOX
+            End If
+
             Return cp
         End Get
     End Property
@@ -556,8 +571,14 @@ Public Class TitleBarForm
     Protected Overrides Sub WndProc(ByRef m As Message)
         Select Case m.Msg
             Case WM_NCHITTEST
-                m.Result = New IntPtr(HitTest(GetMessageScreenPoint(m.LParam)))
-                Return
+                Dim local As Point = PointToClient(GetMessageScreenPoint(m.LParam))
+
+                ' 仅把自绘标题栏标记为可拖动 caption；
+                ' 原生边框的八向缩放命中测试交回系统默认处理
+                If local.Y >= 0 AndAlso local.Y < TitleBarHeight AndAlso Not IsOverTitleControl(local) Then
+                    m.Result = New IntPtr(HTCAPTION)
+                    Return
+                End If
 
             Case WM_NCLBUTTONDOWN
                 If m.WParam.ToInt32() = HTCAPTION AndAlso _iconHitRect.Contains(PointToClient(GetMessageScreenPoint(m.LParam))) Then
@@ -591,30 +612,6 @@ Public Class TitleBarForm
 
         MyBase.WndProc(m)
     End Sub
-
-    Private Function HitTest(screenPoint As Point) As Integer
-        Dim local As Point = PointToClient(screenPoint)
-        Dim b As Integer = ResizeBorderThickness
-        Dim w As Integer = ClientSize.Width
-        Dim h As Integer = ClientSize.Height
-
-        If WindowState <> FormWindowState.Maximized Then
-            If local.X < b AndAlso local.Y < b Then Return HTTOPLEFT
-            If local.X >= w - b AndAlso local.Y < b Then Return HTTOPRIGHT
-            If local.X < b AndAlso local.Y >= h - b Then Return HTBOTTOMLEFT
-            If local.X >= w - b AndAlso local.Y >= h - b Then Return HTBOTTOMRIGHT
-            If local.Y < b Then Return HTTOP
-            If local.Y >= h - b Then Return HTBOTTOM
-            If local.X < b Then Return HTLEFT
-            If local.X >= w - b Then Return HTRIGHT
-        End If
-
-        If local.Y >= 0 AndAlso local.Y < TitleBarHeight AndAlso Not IsOverTitleControl(local) Then
-            Return HTCAPTION
-        End If
-
-        Return HTCLIENT
-    End Function
 
     Private Function IsOverTitleControl(local As Point) As Boolean
         If _titleMenu.Visible AndAlso _titleMenu.Bounds.Contains(local) Then Return True
@@ -686,7 +683,9 @@ Public Class TitleBarForm
             Me.owner = owner
             Me.kind = kind
             SetStyle(ControlStyles.AllPaintingInWmPaint Or ControlStyles.UserPaint Or ControlStyles.OptimizedDoubleBuffer, True)
+            SetStyle(ControlStyles.SupportsTransparentBackColor, True)
             SetStyle(ControlStyles.Selectable, False)
+            BackColor = Color.Transparent
             TabStop = False
         End Sub
 
@@ -696,20 +695,23 @@ Public Class TitleBarForm
             End Get
         End Property
 
+        Protected Overrides Sub OnPaintBackground(e As PaintEventArgs)
+            ' 禁止控件默认背景色覆盖标题栏；背景由 OnPaint 按激活状态绘制
+        End Sub
+
         Protected Overrides Sub OnPaint(e As PaintEventArgs)
             Dim g As Graphics = e.Graphics
             g.SmoothingMode = SmoothingMode.AntiAlias
 
             Dim hoverColor As Color = If(IsCloseButton, owner.CloseButtonHoverColor, owner.CaptionButtonHoverColor)
             Dim pressColor As Color = If(IsCloseButton, owner.CloseButtonPressedColor, owner.CaptionButtonPressedColor)
-            Dim bg As Color = If(pressed, pressColor, If(hovered, hoverColor, Color.Transparent))
+            Dim baseColor As Color = If(owner.IsTitleBarActive, owner.TitleBarBackColor, owner.TitleBarInactiveBackColor)
+            Dim bg As Color = If(pressed, pressColor, If(hovered, hoverColor, baseColor))
             Dim fore As Color = If(IsCloseButton AndAlso (hovered OrElse pressed), Color.White, owner.CaptionForegroundColor)
 
-            If bg.A > 0 Then
-                Using brush As New SolidBrush(bg)
-                    g.FillRectangle(brush, ClientRectangle)
-                End Using
-            End If
+            Using brush As New SolidBrush(bg)
+                g.FillRectangle(brush, ClientRectangle)
+            End Using
 
             Dim cx As Single = Width / 2.0F
             Dim cy As Single = Height / 2.0F
