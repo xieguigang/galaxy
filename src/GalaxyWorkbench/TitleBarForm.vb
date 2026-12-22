@@ -179,6 +179,8 @@ Public Class TitleBarForm
 
         Controls.Add(_titleMenu)
         Controls.AddRange(New Control() {btnMinimize, btnMaximize, btnClose})
+        ' 让 Dock=Fill / Dock=Bottom 等子控件排在自定义标题栏下方
+        Padding = New Padding(0, _titleBarHeight, 0, 0)
     End Sub
 
 #End Region
@@ -375,10 +377,15 @@ Public Class TitleBarForm
     End Sub
 
     Private Sub UpdateTitleBarLayout()
-        If _updatingLayout OrElse IsDisposed Then Return
+        If _updatingLayout OrElse IsDisposed OrElse _titleMenu Is Nothing Then Return
 
         _updatingLayout = True
         Try
+            ' 让 Dock=Fill / Dock=Bottom 等子控件排在自定义标题栏下方，而不覆盖标题栏
+            If Padding.Top <> TitleBarHeight Then
+                Padding = New Padding(Padding.Left, TitleBarHeight, Padding.Right, Padding.Bottom)
+            End If
+
             Dim width As Integer = ClientSize.Width
             Dim hasIcon As Boolean = ShowIcon AndAlso Icon IsNot Nothing
             Dim iconSize As Integer = LogicalToDeviceUnits(16)
